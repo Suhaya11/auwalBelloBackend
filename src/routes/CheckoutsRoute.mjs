@@ -1,8 +1,29 @@
 import { Router } from "express";
+import mongoose from "mongoose";
 import { Checkouts } from "../schemas/mongoose/checkedOrders.mjs";
 import { isAdmin, isUserLoggedIn } from "../middlewares/checks.mjs";
 import { Notifications } from "../schemas/mongoose/notificationSchema.mjs";
 const router = Router();
+
+router.get("/", isAdmin, async (req, res) => {
+  try {
+    const orders = await Checkouts.find({}).sort({ createdAt: -1 }).limit(200);
+    return res.send(orders);
+  } catch (err) {
+    return res.status(500).send({ err: err.message });
+  }
+});
+
+router.get("/mine", isUserLoggedIn, async (req, res) => {
+  const userId = req.session.passport.user.user._id;
+  try {
+    const orders = await Checkouts.find({ userId }).sort({ createdAt: -1 });
+    return res.send(orders);
+  } catch (err) {
+    return res.status(500).send({ err: err.message });
+  }
+});
+
 router.patch("/cancel/:id", isUserLoggedIn, async (req, res) => {
   const userId = req.session.passport.user.user._id;
   const {
@@ -23,6 +44,7 @@ router.patch("/cancel/:id", isUserLoggedIn, async (req, res) => {
           note,
         },
       },
+      { new: true },
     );
     if (!order) return res.sendStatus(404);
     const adminNotification = new Notifications({
@@ -35,7 +57,7 @@ router.patch("/cancel/:id", isUserLoggedIn, async (req, res) => {
     const userNotification = new Notifications({
       title: "You cancelled order",
       content: `You cancelled the ourder you placed. <br/> You can view the order and and see what can be done or contact admin for futher follow ups ${note ? `<br/> Your reason is <b> ${note} </b> ` : ""}`,
-      reciever: userId,
+      receiver: userId,
       orderId: order._id,
       by: "admin",
     });
@@ -60,24 +82,31 @@ router.patch("/:action/:id", isAdmin, async (req, res) => {
     return res.sendStatus(400);
 
   try {
-    const modify = await Checkouts.findByIdAndUpdate(id, {
-      $set: {
-        status: action,
-        note,
+    const modify = await Checkouts.findByIdAndUpdate(
+      id,
+      {
+        $set: {
+          status: action,
+          note,
+        },
       },
-    });
+      { new: true },
+    );
+    if (!modify) return res.sendStatus(404);
     const adminNotification = new Notifications({
-      title: `Order  by ${req.session.passport.user.user.username} has ben ${action}`,
-      content: `Your rendered order by ${req.session.passport.user.user.username} as ${action}. ${note ? `<br/> Your  reason is <b> ${note} </b> ` : ""}`,
-      userId,
-      orderId: order?._id,
+      title: `Order ${modify._id} marked ${action}`,
+      content: note || `Order status changed to ${action}.`,
+      userId: modify.userId,
+      orderId: modify._id,
       by: "user",
     });
     const userNotification = new Notifications({
       title: "Your order has been " + action,
-      content: `Admin rendered your order as ${action}. <br/> You can contact Admin for futher follow-ups`,
-      reciever: userId,
-      orderId: order._id,
+      content: note
+        ? `Admin marked your order ${action}: ${note}`
+        : `Admin marked your order ${action}.`,
+      receiver: modify.userId,
+      orderId: modify._id,
       by: "admin",
     });
     await adminNotification.save();

@@ -7,21 +7,170 @@ import mongoose from "mongoose";
 import { User } from "../schemas/mongoose/userSchema.mjs";
 import { Checkouts } from "../schemas/mongoose/checkedOrders.mjs";
 import { Notifications } from "../schemas/mongoose/notificationSchema.mjs";
+import multer from "multer";
 const router = Router();
-router.post("/", checkSchema(productInputSchema), isAdmin, async (req, res) => {
-  const result = validationResult(req);
-  if (!result.isEmpty()) return res.send({ err: result.array().at(0).msg });
-  const {
-    body: { title, description, price, images, sizes },
-  } = req;
-  const newProduct = new Product({ title, description, price, images, sizes });
-  try {
-    await newProduct.save();
-    return res.send(newProduct);
-  } catch (err) {
-    return res.status(500).send({ err: err.message });
-  }
+const MAX_IMAGE_FILE_SIZE = 5 * 1024 * 1024;
+const MAX_TOTAL_IMAGE_SIZE = 7 * 1024 * 1024;
+const MAX_PRODUCT_IMAGES = 10;
+const productImageUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: {
+    fileSize: MAX_IMAGE_FILE_SIZE,
+    files: MAX_PRODUCT_IMAGES,
+  },
 });
+
+function parseProductImages(req, res, next) {
+  productImageUpload.array("images", MAX_PRODUCT_IMAGES)(req, res, (err) => {
+    if (!err) return next();
+
+    if (err instanceof multer.MulterError) {
+      const message =
+        err.code === "LIMIT_FILE_SIZE"
+          ? "Each image must be 5 MB or smaller."
+          : err.message;
+      return res.status(400).send({ err: message });
+    }
+
+    return next(err);
+  });
+}
+
+function parseProductSizes(sizes) {
+  if (sizes === undefined || sizes === "") return [];
+  if (Array.isArray(sizes) && sizes.every((size) => typeof size === "string")) {
+    return sizes;
+  }
+
+  if (typeof sizes === "string") {
+    let parsedSizes;
+    try {
+      parsedSizes = JSON.parse(sizes);
+    } catch {
+      throw new Error("sizes must be a JSON array of strings.");
+    }
+
+    if (
+      Array.isArray(parsedSizes) &&
+      parsedSizes.every((size) => typeof size === "string")
+    ) {
+      return parsedSizes;
+    }
+  }
+
+  throw new Error("sizes must be a JSON array of strings.");
+}
+
+function createProductImageBucket() {
+  return new mongoose.mongo.GridFSBucket(mongoose.connection.db, {
+    bucketName: "productImages",
+  });
+}
+
+function saveProductImage(bucket, file, uploadedFileIds) {
+  return new Promise((resolve, reject) => {
+    const uploadStream = bucket.openUploadStream(file.originalname, {
+      metadata: { contentType: file.mimetype },
+    });
+    uploadedFileIds.push(uploadStream.id);
+
+    uploadStream.once("error", reject);
+    uploadStream.once("finish", () => {
+      resolve(`gridfs:${uploadStream.id.toString()}`);
+    });
+    uploadStream.end(file.buffer);
+  });
+}
+
+async function removeUploadedImages(bucket, fileIds) {
+  const results = await Promise.allSettled(
+    fileIds.map((id) => bucket.delete(id)),
+  );
+  return results.filter((result) => result.status === "rejected");
+}
+
+router.post(
+  "/",
+  isAdmin,
+  parseProductImages,
+  checkSchema(productInputSchema),
+  async (req, res) => {
+    const result = validationResult(req);
+    if (!result.isEmpty())
+      return res.status(400).send({ err: result.array().at(0).msg });
+
+    const {
+      body: { title, description, price, images, sizes },
+    } = req;
+    const uploadedFiles = req.files || [];
+    const totalImageSize = uploadedFiles.reduce(
+      (total, file) => total + file.size,
+      0,
+    );
+
+    if (totalImageSize > MAX_TOTAL_IMAGE_SIZE) {
+      return res
+        .status(400)
+        .send({ err: "The combined image size cannot exceed 7 MB." });
+    }
+
+    if (uploadedFiles.some((file) => !file.mimetype.startsWith("image/"))) {
+      return res.status(400).send({ err: "Only image files can be uploaded." });
+    }
+
+    let productSizes;
+    try {
+      productSizes = parseProductSizes(sizes);
+    } catch (err) {
+      return res.status(400).send({ err: err.message });
+    }
+
+    const imageReferences = Array.isArray(images)
+      ? images
+      : typeof images === "string"
+        ? [images]
+        : [];
+    if (!imageReferences.every((image) => typeof image === "string")) {
+      return res
+        .status(400)
+        .send({ err: "images must contain string values." });
+    }
+
+    const bucket = createProductImageBucket();
+    const uploadedFileIds = [];
+
+    try {
+      const storedImages = [];
+      for (const file of uploadedFiles) {
+        storedImages.push(
+          await saveProductImage(bucket, file, uploadedFileIds),
+        );
+      }
+
+      const newProduct = new Product({
+        title,
+        description,
+        price: Number(price),
+        images: [...imageReferences, ...storedImages],
+        sizes: productSizes,
+      });
+      await newProduct.save();
+      return res.status(201).send(newProduct);
+    } catch (err) {
+      const cleanupFailures = await removeUploadedImages(
+        bucket,
+        uploadedFileIds,
+      );
+      return res.status(500).send({
+        err: err.message,
+        ...(cleanupFailures.length > 0 && {
+          imageCleanupError:
+            "One or more uploaded image files could not be removed.",
+        }),
+      });
+    }
+  },
+);
 
 // edit product  //admin
 router.patch(
@@ -56,6 +205,37 @@ router.patch(
     }
   },
 );
+
+// Stream product image bytes stored in the productImages GridFS bucket.
+router.get("/images/:id", async (req, res) => {
+  const { id } = req.params;
+  if (!mongoose.isValidObjectId(id)) return res.sendStatus(400);
+
+  try {
+    const bucket = createProductImageBucket();
+    const fileId = new mongoose.Types.ObjectId(id);
+    const [file] = await bucket.find({ _id: fileId }).limit(1).toArray();
+    if (!file) return res.sendStatus(404);
+
+    res.set(
+      "Content-Type",
+      file.metadata?.contentType || "application/octet-stream",
+    );
+    res.set("Content-Disposition", "inline");
+
+    const downloadStream = bucket.openDownloadStream(fileId);
+    downloadStream.on("error", (err) => {
+      if (res.headersSent) {
+        res.destroy(err);
+        return;
+      }
+      res.status(500).send({ err: err.message });
+    });
+    downloadStream.pipe(res);
+  } catch (err) {
+    return res.status(500).send({ err: err.message });
+  }
+});
 
 // delete product // admin
 router.delete(

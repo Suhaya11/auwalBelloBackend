@@ -16,3 +16,13 @@ on checkout start a conversation with admin sending names  of the products selec
 
 user and admin my continue with their converstion with maximum message of hundered messaages fifty each
 # auwalBelloBackend
+
+## Product image uploads
+
+`POST /api/products/` accepts multipart form data for admin product creation. Add each image as a file field named `images`; the backend stores the file bytes in MongoDB GridFS (`productImages.files` and `productImages.chunks`) and records a `gridfs:<id>` reference in the product's existing `images` string array. Existing image URL strings remain supported.
+
+Retrieve an uploaded image from `GET /api/products/images/:id`, using the ID portion after `gridfs:`. Upload limits are 5 MB per image and 7 MB total.
+
+## Storefront APIs
+
+Checkout routes are mounted under `/api/checkouts`: admins can list and resolve orders; signed-in users can list and cancel their own orders. Notification routes are mounted under `/api/notifications`. Admin customer conversations can be listed from `GET /api/messages/conversations`.

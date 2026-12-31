@@ -187,14 +187,11 @@ router.get("/:userOrConv/:id", isAdmin, async (req, res) => {
     if (!user && userOrConv == "user") return res.sendStatus(404);
     const message = await Conversation.findById(user?.conversation || id);
     return res.send(
-      message.messages.map((message) => {
-        if (message.isDeleted) {
-          return message;
-        } else if (message.adminDeleted) {
-          message.text = "This message was deleted";
-          message.isDeleted = true;
-        }
-      }),
+      (message?.messages || []).map((item) =>
+        item.isDeleted || item.adminDeleted
+          ? { ...item.toObject(), text: "This message was deleted", isDeleted: true }
+          : item,
+      ),
     );
   } catch (error) {
     return res.status(500).send({ err: error.message });
@@ -205,6 +202,43 @@ router.get("/recent", isAdmin, async (req, res) => {
   try {
     const message = await RecentMessages.find({}).limit(50);
     return res.send(message);
+  } catch (err) {
+    return res.status(500).send({ err: err.message });
+  }
+});
+
+// Return each customer's conversation with the identifier needed to reply.
+router.get("/conversations", isAdmin, async (req, res) => {
+  try {
+    const users = await User.find({ conversation: { $exists: true } })
+      .select("username conversation")
+      .lean();
+    const conversations = await Promise.all(
+      users.map(async (user) => {
+        const conversation = await Conversation.findById(user.conversation)
+          .select("messages updatedAt")
+          .lean();
+        const messages = conversation?.messages || [];
+        const lastMessage = messages.at(-1);
+        return {
+          userId: user._id,
+          username: user.username,
+          conversationId: user.conversation,
+          updatedAt: conversation?.updatedAt,
+          lastMessage: lastMessage?.text || "",
+          lastMessageBy: lastMessage?.by || "",
+          lastMessageAt: lastMessage?.time,
+        };
+      }),
+    );
+
+    return res.send(
+      conversations.sort(
+        (left, right) =>
+          new Date(right.lastMessageAt || right.updatedAt || 0) -
+          new Date(left.lastMessageAt || left.updatedAt || 0),
+      ),
+    );
   } catch (err) {
     return res.status(500).send({ err: err.message });
   }

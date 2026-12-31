@@ -12,6 +12,8 @@ import AdminRoute from "./src/routes/Admin.mjs";
 import { addAdmin } from "./src/middlewares/addAdmin.mjs";
 import ProductsRoute from "./src/routes/productsRoute.mjs";
 import UsersRoute from "./src/routes/UsersRoute.mjs";
+import CheckoutsRoute from "./src/routes/CheckoutsRoute.mjs";
+import NotificationsRoute from "./src/routes/NotificaionRoute.mjs";
 const PORT = process.env.PORT || 3000;
 
 const app = express();
@@ -34,8 +36,6 @@ app.use(cookieParser(process.env.COOKIEPARSER_SECRET));
 //     }),
 //   }),
 // );
-
-app.use(express.json());
 
 // connect to db
 
@@ -76,6 +76,8 @@ app.use("/api/users", UsersRoute);
 app.use("/api/wannan_path_din_admin_ne", AdminRoute);
 app.use("/api/products", ProductsRoute);
 app.use("/api/messages", messageRoute);
+app.use("/api/checkouts", CheckoutsRoute);
+app.use("/api/notifications", NotificationsRoute);
 app.get("/", (req, res) => {
   if (!req.session.cookie.path) {
     req.session.visited = true;
