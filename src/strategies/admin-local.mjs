@@ -10,20 +10,23 @@ export default passport.use(
     async (req, username, password, done) => {
       try {
         const { secret, auth } = req.body;
-        const findedUser = await Admin.findOne({
+        const admin = await Admin.findOne({
           username,
         });
-        console.log(findedUser, "here is finded user");
-        if (
-          !findedUser ||
-          !(await bcrypt.compare(password, findedUser.password)) ||
-          !(await bcrypt.compare(secret, findedUser.secret)) ||
-          !(await bcrypt.compare(auth, findedUser.auth))
-        )
-          throw new Error("invalid credentials");
-        done(null, findedUser);
+        if (!admin) {
+          return done(null, false, { message: "Invalid admin credentials." });
+        }
+
+        const passwordMatches = await bcrypt.compare(password, admin.password);
+        const secretMatches = await bcrypt.compare(secret, admin.secret);
+        const authMatches = await bcrypt.compare(auth, admin.auth);
+        if (!passwordMatches || !secretMatches || !authMatches) {
+          return done(null, false, { message: "Invalid admin credentials." });
+        }
+
+        return done(null, admin);
       } catch (err) {
-        done(err, null);
+        return done(err);
       }
     },
   ),
