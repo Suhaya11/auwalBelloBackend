@@ -26,3 +26,9 @@ Retrieve an uploaded image from `GET /api/products/images/:id`, using the ID por
 ## Storefront APIs
 
 Checkout routes are mounted under `/api/checkouts`: admins can list and resolve orders; signed-in users can list and cancel their own orders. Notification routes are mounted under `/api/notifications`. Admin customer conversations can be listed from `GET /api/messages/conversations`.
+
+## Render deployment
+
+Create a Render **Web Service** for `backend/`, with build command `npm ci` and start command `npm start`. Configure the environment variables listed in `.env.example` in the Render dashboard, using `NODE_ENV=production`. Render supplies `PORT`; do not set it manually. Use your MongoDB Atlas connection string for `MONGO_URI`, and the deployed frontend's full HTTPS origin (without a trailing slash) for `FRONT_END_URL`.
+
+The service connects to MongoDB and provisions the admin account from `ADMIN_USERNAME`, `ADMIN_PASSWORD`, `ADMIN_AUTH`, and `ADMIN_SECRET` before listening. Those values are only used to create the account if that username does not already exist. The session cookie is configured for cross-origin HTTPS requests in production.

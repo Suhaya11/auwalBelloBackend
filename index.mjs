@@ -15,88 +15,96 @@ import UsersRoute from "./src/routes/UsersRoute.mjs";
 import CheckoutsRoute from "./src/routes/CheckoutsRoute.mjs";
 import NotificationsRoute from "./src/routes/NotificaionRoute.mjs";
 const PORT = process.env.PORT || 3000;
+const frontendOrigin = (
+  process.env.FRONT_END_URL || "http://localhost:5173"
+).replace(/\/+$/, "");
 
 const app = express();
 app.use(express.json());
+app.set("trust proxy", 1);
 app.use(
   cors({
-    origin: process.env.FRONT_END_URL || "http://localhost:5173",
+    origin: frontendOrigin,
     credentials: true,
   }),
 );
 app.use(cookieParser(process.env.COOKIEPARSER_SECRET));
-// app.use(
-//   session({
-//     secret: "this is the secret",
-//     cookie: { maxAge: 600000 },
-//     saveUninitialized: true,
-//     resave: false,
-//     store: MongoStore.create({
-//       client: mongoose.connection.getClient(),
-//     }),
-//   }),
-// );
 
-// connect to db
+async function startServer() {
+  const requiredEnv = [
+    "MONGO_URI",
+    "SESSION_SECRET",
+    "COOKIEPARSER_SECRET",
+    "FRONT_END_URL",
+    "ADMIN_USERNAME",
+    "ADMIN_AUTH",
+    "ADMIN_PASSWORD",
+    "ADMIN_SECRET",
+  ];
+  const missingEnv = requiredEnv.filter((key) => !process.env[key]);
+  if (missingEnv.length) {
+    throw new Error(
+      `Missing required environment variables: ${missingEnv.join(", ")}`,
+    );
+  }
 
-mongoose
-  .connect(process.env.MONGO_URI)
+  await mongoose.connect(process.env.MONGO_URI);
+  await addAdmin();
 
-  .then(() => {
-    app.listen(PORT, () => {
-      console.log("Listening on port ", PORT);
-    });
-  })
-  .then(addAdmin)
-
-  .catch((err) => {
-    console.log(err);
-  });
-
-app.use(
-  session({
-    secret: process.env.SESSION_SECRET,
-    cookie: {
-      maxAge: 1000 * 60 * 60 * 24,
-      secure: false,
-      sameSite: "lax",
-      httpOnly: true,
-    },
-    resave: false,
-
-    saveUninitialized: false,
-    store: MongoStore.create({
-      client: mongoose.connection.getClient(),
+  const isProduction = process.env.NODE_ENV === "production";
+  app.use(
+    session({
+      secret: process.env.SESSION_SECRET,
+      cookie: {
+        maxAge: 1000 * 60 * 60 * 24,
+        secure: isProduction,
+        sameSite: isProduction ? "none" : "lax",
+        httpOnly: true,
+      },
+      resave: false,
+      saveUninitialized: false,
+      store: MongoStore.create({
+        client: mongoose.connection.getClient(),
+      }),
     }),
-  }),
-);
-app.use(passport.initialize());
-app.use(passport.session());
-app.use("/api/users", UsersRoute);
-app.use("/api/wannan_path_din_admin_ne", AdminRoute);
-app.use("/api/products", ProductsRoute);
-app.use("/api/messages", messageRoute);
-app.use("/api/checkouts", CheckoutsRoute);
-app.use("/api/notifications", NotificationsRoute);
-app.get("/", (req, res) => {
-  if (!req.session.cookie.path) {
-    req.session.visited = true;
-  }
-  return res.sendStatus(200);
-});
-
-app.get("/i", async (req, res) => {
-  if (
-    !req.session?.passport?.user?.user._id ||
-    !req.isAuthenticated() ||
-    !mongoose.isValidObjectId(req.session?.passport?.user?.user?._id)
-  ) {
-    return res.status(200).json({ loggedIn: false });
-  }
-
-  return res.status(200).json({
-    loggedIn: true,
-    userType: req.session.passport.user.type,
-    user: req.session.passport.user.user.username,
+  );
+  app.use(passport.initialize());
+  app.use(passport.session());
+  app.use("/api/users", UsersRoute);
+  app.use("/api/wannan_path_din_admin_ne", AdminRoute);
+  app.use("/api/products", ProductsRoute);
+  app.use("/api/messages", messageRoute);
+  app.use("/api/checkouts", CheckoutsRoute);
+  app.use("/api/notifications", NotificationsRoute);
+  app.get("/", (req, res) => {
+    if (!req.session.cookie.path) {
+      req.session.visited = true;
+    }
+    return res.sendStatus(200);
   });
+
+  app.get("/i", async (req, res) => {
+    if (
+      !req.session?.passport?.user?.user._id ||
+      !req.isAuthenticated() ||
+      !mongoose.isValidObjectId(req.session?.passport?.user?.user?._id)
+    ) {
+      return res.status(200).json({ loggedIn: false });
+    }
+
+    return res.status(200).json({
+      loggedIn: true,
+      userType: req.session.passport.user.type,
+      user: req.session.passport.user.user.username,
+    });
+  });
+
+  app.listen(PORT, () => {
+    console.log(`Listening on port ${PORT}`);
+  });
+}
+
+startServer().catch((err) => {
+  console.error("Backend startup failed:", err);
+  process.exit(1);
 });
