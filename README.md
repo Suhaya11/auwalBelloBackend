@@ -23,6 +23,8 @@ user and admin my continue with their converstion with maximum message of hunder
 
 Retrieve an uploaded image from `GET /api/products/images/:id`, using the ID portion after `gridfs:`. Upload limits are 5 MB per image and 7 MB total.
 
+Product prices are stored as numeric amounts denominated in Nigerian naira (NGN).
+
 ## Storefront APIs
 
 Checkout routes are mounted under `/api/checkouts`: admins can list and resolve orders; signed-in users can list and cancel their own orders. Notification routes are mounted under `/api/notifications`. Admin customer conversations can be listed from `GET /api/messages/conversations`.
